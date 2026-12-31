@@ -38,6 +38,10 @@ inline int freqindex3(int nu, int omega1, int omega2, int n_omega4_bose, int n_o
 inline int freqindex2(int f1, int f2, int w4_range){
   return (f1+w4_range)*w4_range*2+(f2+w4_range);
 }
+/// a*b without the special treatment of infinities and NaNs of std::complex, which is slow
+inline std::complex<double> mult(const std::complex<double> &a, const std::complex<double> &b){
+  return std::complex<double>(a.real()*b.real()-a.imag()*b.imag(), a.real()*b.imag()+a.imag()*b.real());
+}
 }
 
 /// The momentum pairs of the two-frequency Green's function, the momentum sums
@@ -297,7 +301,7 @@ void CTAUX::compute_spin_channel_vertex(const twofreq_gf_type & g_twofreq_up, co
         int symmetrized_K_index=vertex_symmetry_map[K*n_sites*n_sites+Kprime*n_sites+Q]/(n_sites*n_sites);
         int symmetrized_Kprime_index=(vertex_symmetry_map[K*n_sites*n_sites+Kprime*n_sites+Q]/n_sites)%n_sites;
         int symmetrized_Q_index=vertex_symmetry_map[K*n_sites*n_sites+Kprime*n_sites+Q]%n_sites;
-        const double norm=2.*vertex_multiplicity_map[symmetrized_K_index*n_sites*n_sites+symmetrized_Kprime_index*n_sites+symmetrized_Q_index]*beta*n_sites;
+        const double factor=sign/(2.*vertex_multiplicity_map[symmetrized_K_index*n_sites*n_sites+symmetrized_Kprime_index*n_sites+symmetrized_Q_index]*beta*n_sites);
         std::vector<std::complex<double> > &ph_ud=G4_ph_ud[symmetrized_Q_index][symmetrized_K_index][symmetrized_Kprime_index];
         std::vector<std::complex<double> > &ph_uu=G4_ph_uu[symmetrized_Q_index][symmetrized_K_index][symmetrized_Kprime_index];
         std::vector<std::complex<double> > &pp_ud=G4_pp_ud[symmetrized_Q_index][symmetrized_K_index][symmetrized_Kprime_index];
@@ -311,46 +315,46 @@ void CTAUX::compute_spin_channel_vertex(const twofreq_gf_type & g_twofreq_up, co
               // Note the bug in the spins of Eq. 7a; it should read ((nu sigma), (nu'+omega) sigma'; (nu' sigma'), (nu+omega) sigma).
               if(measure_ph){
                 ph_ud[index]
-                +=( g_twofreq_up[K                     ][momenta_sum[K][Q]][freqindex2(omega        ,(omega     +nu), w4_range)] // Wick up dn
-                   *g_twofreq_dn[momenta_sum[Kprime][Q]][Kprime           ][freqindex2(omegaprime+nu,(omegaprime   ), w4_range)]
-                   +g_twofreq_dn[K                     ][momenta_sum[K][Q]][freqindex2(omega        ,(omega     +nu), w4_range)] // Wick dn up
-                   *g_twofreq_up[momenta_sum[Kprime][Q]][Kprime           ][freqindex2(omegaprime+nu,(omegaprime   ), w4_range)]
-                   )/norm*sign;
+                +=( mult(g_twofreq_up[K                     ][momenta_sum[K][Q]][freqindex2(omega        ,(omega     +nu), w4_range)], // Wick up dn
+                         g_twofreq_dn[momenta_sum[Kprime][Q]][Kprime           ][freqindex2(omegaprime+nu,(omegaprime   ), w4_range)])
+                   +mult(g_twofreq_dn[K                     ][momenta_sum[K][Q]][freqindex2(omega        ,(omega     +nu), w4_range)], // Wick dn up
+                         g_twofreq_up[momenta_sum[Kprime][Q]][Kprime           ][freqindex2(omegaprime+nu,(omegaprime   ), w4_range)])
+                   )*factor;
 
                 ph_uu[index]
-                +=( g_twofreq_up[K                     ][momenta_sum[K][Q]][freqindex2(omega        ,omega     +nu, w4_range)] // Wick up up
-                   *g_twofreq_up[momenta_sum[Kprime][Q]][Kprime           ][freqindex2(omegaprime+nu,omegaprime   , w4_range)]
-                   -g_twofreq_up[K                     ][Kprime           ][freqindex2(omega        ,omegaprime   , w4_range)]
-                   *g_twofreq_up[momenta_sum[Kprime][Q]][momenta_sum[K][Q]][freqindex2(omegaprime+nu,omega     +nu, w4_range)]
+                +=( mult(g_twofreq_up[K                     ][momenta_sum[K][Q]][freqindex2(omega        ,omega     +nu, w4_range)], // Wick up up
+                         g_twofreq_up[momenta_sum[Kprime][Q]][Kprime           ][freqindex2(omegaprime+nu,omegaprime   , w4_range)])
+                   -mult(g_twofreq_up[K                     ][Kprime           ][freqindex2(omega        ,omegaprime   , w4_range)],
+                         g_twofreq_up[momenta_sum[Kprime][Q]][momenta_sum[K][Q]][freqindex2(omegaprime+nu,omega     +nu, w4_range)])
 
-                   +g_twofreq_dn[K                     ][momenta_sum[K][Q]][freqindex2(omega        ,omega     +nu, w4_range)] // Wick dn dn
-                   *g_twofreq_dn[momenta_sum[Kprime][Q]][Kprime           ][freqindex2(omegaprime+nu,omegaprime   , w4_range)]
-                   -g_twofreq_dn[K                     ][Kprime           ][freqindex2(omega        ,omegaprime   , w4_range)]
-                   *g_twofreq_dn[momenta_sum[Kprime][Q]][momenta_sum[K][Q]][freqindex2(omegaprime+nu,omega     +nu, w4_range)]
-                   )/norm*sign;
+                   +mult(g_twofreq_dn[K                     ][momenta_sum[K][Q]][freqindex2(omega        ,omega     +nu, w4_range)], // Wick dn dn
+                         g_twofreq_dn[momenta_sum[Kprime][Q]][Kprime           ][freqindex2(omegaprime+nu,omegaprime   , w4_range)])
+                   -mult(g_twofreq_dn[K                     ][Kprime           ][freqindex2(omega        ,omegaprime   , w4_range)],
+                         g_twofreq_dn[momenta_sum[Kprime][Q]][momenta_sum[K][Q]][freqindex2(omegaprime+nu,omega     +nu, w4_range)])
+                   )*factor;
               }
 
               if(measure_pp){
                 // G4 pp (omega, nu-omega, nu-omegaprime, omegaprime) = 1/beta [ G2(omega, nu-omegaprime)G2(nu-omega,omegaprime)
                 //                                                              -G2(omega, omegaprime)G2(nu-omega,nu-omegaprime) ]
                 pp_ud[index]
-                +=( g_twofreq_up[K                 ][momenta_diff[Q][Kprime]][freqindex2(omega     ,nu-omegaprime-1, w4_range)] // Wick up dn
-                   *g_twofreq_dn[momenta_diff[Q][K]][Kprime                 ][freqindex2(nu-omega-1,omegaprime,      w4_range)]
-                   +g_twofreq_dn[K                 ][momenta_diff[Q][Kprime]][freqindex2(omega     ,nu-omegaprime-1, w4_range)] // spin symmetrized
-                   *g_twofreq_up[momenta_diff[Q][K]][Kprime                 ][freqindex2(nu-omega-1,omegaprime,      w4_range)]
-                   )/norm*sign;
+                +=( mult(g_twofreq_up[K                 ][momenta_diff[Q][Kprime]][freqindex2(omega     ,nu-omegaprime-1, w4_range)], // Wick up dn
+                         g_twofreq_dn[momenta_diff[Q][K]][Kprime                 ][freqindex2(nu-omega-1,omegaprime,      w4_range)])
+                   +mult(g_twofreq_dn[K                 ][momenta_diff[Q][Kprime]][freqindex2(omega     ,nu-omegaprime-1, w4_range)], // spin symmetrized
+                         g_twofreq_up[momenta_diff[Q][K]][Kprime                 ][freqindex2(nu-omega-1,omegaprime,      w4_range)])
+                   )*factor;
 
                 pp_uu[index]
-                +=( g_twofreq_up[K                 ][momenta_diff[Q][Kprime]][freqindex2(omega     ,nu-omegaprime-1, w4_range)] // Wick up up
-                   *g_twofreq_up[momenta_diff[Q][K]][Kprime                 ][freqindex2(nu-omega-1,omegaprime     , w4_range)]
-                   -g_twofreq_up[K                 ][Kprime                 ][freqindex2(omega     ,omegaprime     , w4_range)]
-                   *g_twofreq_up[momenta_diff[Q][K]][momenta_diff[Q][Kprime]][freqindex2(nu-omega-1,nu-omegaprime-1, w4_range)]
+                +=( mult(g_twofreq_up[K                 ][momenta_diff[Q][Kprime]][freqindex2(omega     ,nu-omegaprime-1, w4_range)], // Wick up up
+                         g_twofreq_up[momenta_diff[Q][K]][Kprime                 ][freqindex2(nu-omega-1,omegaprime     , w4_range)])
+                   -mult(g_twofreq_up[K                 ][Kprime                 ][freqindex2(omega     ,omegaprime     , w4_range)],
+                         g_twofreq_up[momenta_diff[Q][K]][momenta_diff[Q][Kprime]][freqindex2(nu-omega-1,nu-omegaprime-1, w4_range)])
 
-                   +g_twofreq_dn[K                 ][momenta_diff[Q][Kprime]][freqindex2(omega     ,nu-omegaprime-1, w4_range)] // Wick dn dn
-                   *g_twofreq_dn[momenta_diff[Q][K]][Kprime                 ][freqindex2(nu-omega-1,omegaprime     , w4_range)]
-                   -g_twofreq_dn[K                 ][Kprime                 ][freqindex2(omega     ,omegaprime     , w4_range)]
-                   *g_twofreq_dn[momenta_diff[Q][K]][momenta_diff[Q][Kprime]][freqindex2(nu-omega-1,nu-omegaprime-1, w4_range)]
-                   )/norm*sign;
+                   +mult(g_twofreq_dn[K                 ][momenta_diff[Q][Kprime]][freqindex2(omega     ,nu-omegaprime-1, w4_range)], // Wick dn dn
+                         g_twofreq_dn[momenta_diff[Q][K]][Kprime                 ][freqindex2(nu-omega-1,omegaprime     , w4_range)])
+                   -mult(g_twofreq_dn[K                 ][Kprime                 ][freqindex2(omega     ,omegaprime     , w4_range)],
+                         g_twofreq_dn[momenta_diff[Q][K]][momenta_diff[Q][Kprime]][freqindex2(nu-omega-1,nu-omegaprime-1, w4_range)])
+                   )*factor;
               }
             }
           }

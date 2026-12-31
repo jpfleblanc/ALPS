@@ -18,6 +18,7 @@
 #include <stdexcept>
 
 #include "ctauxsim.h"
+#include "bench_timers.h"
 #include "ctauxnames.h"
 
 namespace {
@@ -181,6 +182,7 @@ thermalization_sweeps(p.thermalization)
 
 void CTAUX::update(){
   for(int z=0;z<N_meas;++z){
+    block_timers::mark(block_timers::updates);
     if(measure_time) update_start=system_clock::now();
     // a submatrix step of phani_maxins insertion or removal attempts
     if(measure_time) green0_start=system_clock::now();
@@ -195,15 +197,18 @@ void CTAUX::update(){
     if(measure_time) recomp_start=system_clock::now();
     recompute_green_function();
     if(measure_time) recomp_end=system_clock::now();
+    block_timers::mark(block_timers::flips);
     // nflip spin-flip submatrix steps
     for(int i=0;i<nflip;++i){
       flip_kmax_spins();
     }
     if(measure_time) update_end=system_clock::now();
+    block_timers::mark(block_timers::from_zero);
     if(sweeps % recompute_interval==0){
       update_from_zero();
     }
     sweeps++;
+    block_timers::mark(block_timers::other);
 
     if(measure_time){
       update_duration+=update_end-update_start;
@@ -217,13 +222,16 @@ void CTAUX::update(){
 
 void CTAUX::measure(){
   if(!is_thermalized()) return;
+  block_timers::mark(block_timers::g1_calc);
   if(measure_time) meas_start=system_clock::now();
   green_function_frequency();
   if(measure_fourpoint) recompute_green_matsubara_kspace_4point();
+  block_timers::mark(block_timers::g1_store);
   std::vector<double> orders(max_orders,0);
   if(spins.size()<(unsigned int)max_orders) orders[spins.size()]++;
   measurements["orders"]<<orders;
   measurements["order"]<<(double)(spins.size());
+  block_timers::mark(block_timers::other);
 
   // rank 0 prints the timings of the first 10 recompute intervals
   if(measure_time && (sweeps%recompute_interval==0)){

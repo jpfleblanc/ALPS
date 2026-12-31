@@ -19,6 +19,7 @@
 
 #include "alps/numeric/vector_functions.hpp"
 #include "ctauxsim.h"
+#include "bench_timers.h"
 #include "ctauxnames.h"
 
 namespace {
@@ -49,6 +50,7 @@ void CTAUX::build_green0_matrix(const int spin, ctaux_blas::matrix & green_matri
 
 /// G(K, iw_n) = G0 - G0 [sum_pq M_pq e^{i w_n (tau_p - tau_q)} e^{i K (r_p - r_q)}] G0/(beta n_sites)
 void CTAUX::green_function_frequency_normal(){
+  block_timers::mark(block_timers::g1_calc);
   k_omega_table bgm_diff_w_k_up  (n_sites, std::vector<std::complex<double> >(n_matsubara));
   k_omega_table bgm_diff_w_k_down(n_sites, std::vector<std::complex<double> >(n_matsubara));
   recompute_green_matsubara_kspace(M_up, bgm_diff_w_k_up, M_dn, bgm_diff_w_k_down);
@@ -64,6 +66,7 @@ void CTAUX::green_function_frequency_normal(){
       G_omega_down_re[i()] = G_down.real() * sign;
       G_omega_down_im[i()] = G_down.imag() * sign;
     }
+    block_timers::mark(block_timers::g1_store);
     measurements[ctaux_names::G_omega(0, "re", k())] << G_omega_up_re;
     measurements[ctaux_names::G_omega(0, "im", k())] << G_omega_up_im;
     measurements[ctaux_names::G_omega(1, "re", k())] << G_omega_down_re;
@@ -159,6 +162,7 @@ void CTAUX::green_function_frequency(){
     }
   }
 
+  block_timers::mark(block_timers::g1_store);
   measurements["density_up"]  <<(density_up  *sign);
   measurements["density_down"]<<(density_down*sign);
   measurements["density"]<<((density_up+density_down)*sign);

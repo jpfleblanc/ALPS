@@ -26,6 +26,7 @@
 #include <stdexcept>
 
 #include "ctauxsim.h"
+#include "bench_timers.h"
 #include "ctauxnames.h"
 #include "ctauxnfft.h"
 
@@ -110,13 +111,18 @@ void CTAUX::define_fourpoint_observables(){
           for(int c=0;c<4;++c)
             if(c<2 ? measure_ph : measure_pp)
               for(const char *part : {"re", "im"})
+#ifdef G4_NOBIN // MEASUREMENT ONLY: as in the original code
+                measurements<<alps::accumulators::NoBinningAccumulator<std::vector<double> >(ctaux_names::G4(ctaux_names::G4_channels[c], part, Q, K, Kprime));
+#else
                 measurements<<vec_obs_t(ctaux_names::G4(ctaux_names::G4_channels[c], part, Q, K, Kprime));
+#endif
 }
 
 /// the two-frequency Green's functions g(K1 w1, K2 w2) of both spins for the
 /// momentum pairs in k_vectors_to_sample, at the fermionic frequencies
 /// -w4_range, ..., w4_range-1, and from them G4
 void CTAUX::recompute_green_matsubara_kspace_4point(){
+  block_timers::mark(block_timers::g2_nfft);
   int size=M_up.size1();
 
   nfft_plan nfft1d;
@@ -242,9 +248,11 @@ void CTAUX::recompute_green_matsubara_kspace_4point(){
     }
   }
   nfft_finalize(&nfft1d);
+  block_timers::mark(block_timers::g4_wick);
 
   compute_spin_channel_vertex(g_twofreq_up, g_twofreq_dn);
 
+  block_timers::mark(block_timers::g2_store);
   // the two-frequency Green's functions themselves
   std::vector<double> buffer(4*w4_range*w4_range,0.);
   for(std::size_t momenta_pair=0;momenta_pair<k_vectors_to_sample.size();++momenta_pair){
@@ -359,6 +367,7 @@ void CTAUX::compute_spin_channel_vertex(const twofreq_gf_type & g_twofreq_up, co
     }
   }
 
+  block_timers::mark(block_timers::g4_store);
   std::vector<double> buffer_re(tot_freq_size), buffer_im(tot_freq_size);
   for(int Q=0;Q<n_sites;++Q){
     for(int K=0;K<n_sites;++K){

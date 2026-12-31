@@ -27,6 +27,7 @@
 #endif
 
 #include "ctauxsim.h"
+#include "bench_timers.h"
 #include "ctauxnames.h"
 
 #ifdef ALPS_HAVE_MPI
@@ -87,10 +88,12 @@ int main(int argc, char *argv[]) {
     // wall-clock schedule, so it ran many more sweeps than requested.)
     {
       alps::signal signals;
+      block_timers::reset();
       while(sim.CTAUX::fraction_completed()<1. && !sim.time_is_up() && signals.empty()){
         sim.update();
         sim.measure();
       }
+      block_timers::report(input.sweeps/input.n_meas);
       if(rank==0)
         std::cout<<"rank 0 stopped after "<<sim.sweeps_done()<<" sweeps"
                  <<(sim.CTAUX::fraction_completed()>=1.?"":(signals.empty()?" (MAX_TIME reached)":" (signal received)"))<<std::endl;

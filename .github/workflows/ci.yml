@@ -1,699 +1,112 @@
+# TESTING ONLY, never to be merged. The platform matrix of ci.yml on GitHub's runners, for a
+# fork that cannot pull ghcr.io/alpsim/alps-ci: each job builds the image itself and then runs
+# the build and test steps of ci.yml in it. Nothing is published.
 name: CI
 'on':
-  pull_request:
-  push:
-    branches:
-    - master
   workflow_dispatch:
     inputs:
-      force:
-        description: Run every area even if its fingerprint already passed
-        type: boolean
-        default: false
+      only:
+        description: One image (ubuntu-24.04, ...) or all
+        default: all
+      repository:
+        default: jpfleblanc/ALPS
+      ref:
+        default: jpfleblanc/feat-opendf-validation
 permissions:
   contents: read
-  packages: read   # CI images on ghcr.io (.github/ci-images)
-# Pushes run every area without a recorded pass for its exact fingerprint, so a
-# superseded master run can be cancelled: the next push tests what it skipped.
-concurrency:
-  group: ci-${{ github.event.pull_request.number || (github.event_name == 'workflow_dispatch' && github.run_id) || github.ref }}
-  cancel-in-progress: true
 jobs:
-  changes:
-    name: Select affected areas
+  matrix:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
     outputs:
-      static_run: ${{ steps.decide.outputs.static_run }}
-      static_key: ${{ steps.fp.outputs.static_key }}
-      linux_run: ${{ steps.decide.outputs.linux_run }}
-      linux_key: ${{ steps.fp.outputs.linux_key }}
-      platforms_run: ${{ steps.decide.outputs.platforms_run }}
-      platforms_key: ${{ steps.fp.outputs.platforms_key }}
-      mpi_run: ${{ steps.decide.outputs.mpi_run }}
-      mpi_key: ${{ steps.fp.outputs.mpi_key }}
-      macos_run: ${{ steps.decide.outputs.macos_run }}
-      macos_key: ${{ steps.fp.outputs.macos_key }}
-      debug_run: ${{ steps.decide.outputs.debug_run }}
-      debug_key: ${{ steps.fp.outputs.debug_key }}
-      sanitizers_run: ${{ steps.decide.outputs.sanitizers_run }}
-      sanitizers_key: ${{ steps.fp.outputs.sanitizers_key }}
-      packaging_run: ${{ steps.decide.outputs.packaging_run }}
-      packaging_key: ${{ steps.fp.outputs.packaging_key }}
+      include: ${{ steps.list.outputs.include }}
     steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-        fetch-depth: 0
-    - name: Test change detection and check areas.json against this workflow
-      run: |
-        python3 -m unittest discover -s tests/ci -p 'test_fingerprint.py'
-        python3 .github/scripts/ci/fingerprint.py --check-workflow .github/workflows/ci.yml
-    - id: fp
-      name: Detect changes and fingerprint areas
+    - id: list
       env:
-        # Pushes and manual runs pass no base, which marks every area affected:
-        # an area then skips only on a recorded pass of its exact fingerprint,
-        # so a failure on master keeps running until it is fixed.
-        BASE: ${{ github.event.pull_request.base.sha }}
+        ONLY: ${{ inputs.only }}
       run: |
-        export TOOLCHAIN="$RUNNER_OS-$RUNNER_ARCH-${ImageOS:-}-${ImageVersion:-}"
-        python3 .github/scripts/ci/fingerprint.py --base "$BASE" --head HEAD >> "$GITHUB_OUTPUT"
-    - id: pass_static
-      if: steps.fp.outputs.static_key != ''
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: .ci-passed
-        key: pass-static-${{ steps.fp.outputs.static_key }}
-        lookup-only: true
-    - id: pass_linux
-      if: steps.fp.outputs.linux_key != ''
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: .ci-passed
-        key: pass-linux-${{ steps.fp.outputs.linux_key }}
-        lookup-only: true
-    - id: pass_platforms
-      if: steps.fp.outputs.platforms_key != ''
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: .ci-passed
-        key: pass-platforms-${{ steps.fp.outputs.platforms_key }}
-        lookup-only: true
-    - id: pass_mpi
-      if: steps.fp.outputs.mpi_key != ''
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: .ci-passed
-        key: pass-mpi-${{ steps.fp.outputs.mpi_key }}
-        lookup-only: true
-    - id: pass_macos
-      if: steps.fp.outputs.macos_key != ''
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: .ci-passed
-        key: pass-macos-${{ steps.fp.outputs.macos_key }}
-        lookup-only: true
-    - id: pass_debug
-      if: steps.fp.outputs.debug_key != ''
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: .ci-passed
-        key: pass-debug-${{ steps.fp.outputs.debug_key }}
-        lookup-only: true
-    - id: pass_sanitizers
-      if: steps.fp.outputs.sanitizers_key != ''
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: .ci-passed
-        key: pass-sanitizers-${{ steps.fp.outputs.sanitizers_key }}
-        lookup-only: true
-    - id: pass_packaging
-      if: steps.fp.outputs.packaging_key != ''
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: .ci-passed
-        key: pass-packaging-${{ steps.fp.outputs.packaging_key }}
-        lookup-only: true
-    - id: decide
-      name: Skip areas whose fingerprint already passed
-      env:
-        FORCE: ${{ inputs.force }}
-        AFFECTED_STATIC: ${{ steps.fp.outputs.static_affected }}
-        KEY_STATIC: ${{ steps.fp.outputs.static_key }}
-        HIT_STATIC: ${{ steps.pass_static.outputs.cache-hit }}
-        AFFECTED_LINUX: ${{ steps.fp.outputs.linux_affected }}
-        KEY_LINUX: ${{ steps.fp.outputs.linux_key }}
-        HIT_LINUX: ${{ steps.pass_linux.outputs.cache-hit }}
-        AFFECTED_PLATFORMS: ${{ steps.fp.outputs.platforms_affected }}
-        KEY_PLATFORMS: ${{ steps.fp.outputs.platforms_key }}
-        HIT_PLATFORMS: ${{ steps.pass_platforms.outputs.cache-hit }}
-        AFFECTED_MPI: ${{ steps.fp.outputs.mpi_affected }}
-        KEY_MPI: ${{ steps.fp.outputs.mpi_key }}
-        HIT_MPI: ${{ steps.pass_mpi.outputs.cache-hit }}
-        AFFECTED_MACOS: ${{ steps.fp.outputs.macos_affected }}
-        KEY_MACOS: ${{ steps.fp.outputs.macos_key }}
-        HIT_MACOS: ${{ steps.pass_macos.outputs.cache-hit }}
-        AFFECTED_DEBUG: ${{ steps.fp.outputs.debug_affected }}
-        KEY_DEBUG: ${{ steps.fp.outputs.debug_key }}
-        HIT_DEBUG: ${{ steps.pass_debug.outputs.cache-hit }}
-        AFFECTED_SANITIZERS: ${{ steps.fp.outputs.sanitizers_affected }}
-        KEY_SANITIZERS: ${{ steps.fp.outputs.sanitizers_key }}
-        HIT_SANITIZERS: ${{ steps.pass_sanitizers.outputs.cache-hit }}
-        AFFECTED_PACKAGING: ${{ steps.fp.outputs.packaging_affected }}
-        KEY_PACKAGING: ${{ steps.fp.outputs.packaging_key }}
-        HIT_PACKAGING: ${{ steps.pass_packaging.outputs.cache-hit }}
-      run: python3 .github/scripts/ci/fingerprint.py --decide >> "$GITHUB_OUTPUT"
-  static:
-    name: Static and helper checks
-    needs: changes
-    if: needs.changes.outputs.static_run == 'true'
-    runs-on: ${{ (github.event.pull_request.head.repo.fork || vars.IFT_RUNNERS == 'off') && 'ubuntu-24.04' || 'ift-vm' }}
-    timeout-minutes: 10
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-        fetch-depth: 0
-    - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-      with:
-        python-version: '3.12'
-        cache: pip
-        cache-dependency-path: .github/workflows/ci.yml
-    - name: Lint workflows and shell helpers
-      run: |
-        # GitHub's images ship shellcheck; the IFT runner VMs do not.
-        command -v shellcheck >/dev/null || { sudo apt-get update && sudo apt-get install -y shellcheck; }
-        curl --fail --location --retry 3 --connect-timeout 30 --max-time 300 \
-          https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
-          -o "$RUNNER_TEMP/actionlint.tar.gz"
-        echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check
-        tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
-        "$RUNNER_TEMP/actionlint" -color
-        shellcheck .github/scripts/*.sh
-    - name: Test CI helpers
-      run: |
-        python -m pip install pytest packaging lxml numpy 'scikit-build-core>=1.0' 'cmake>=3.27' ninja
-        python -m pip install -r .github/scripts/citations/requirements.txt
-        python .github/scripts/generate_citations.py --check
-        python -m pytest tests/packaging/test_citations.py -q
-        python -m compileall -q .github/scripts python/pyalps/_build_support
-        python -m pytest tests/ci tests/tutorials src/apps/dmft/opendf/tests -q --junitxml=ci-tests.xml
-    - name: Summarize helper tests
-      if: always()
-      run: python .github/scripts/junit_summary.py ci-tests.xml
-    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-      if: always()
-      with:
-        name: ci-helper-tests
-        path: ci-tests.xml
-    - name: Record pass marker
-      if: needs.changes.outputs.static_key != ''
-      run: mkdir -p .ci-passed && echo "$KEY" > .ci-passed/key
-      env:
-        KEY: ${{ needs.changes.outputs.static_key }}
-    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: needs.changes.outputs.static_key != ''
-      with:
-        path: .ci-passed
-        key: pass-static-${{ needs.changes.outputs.static_key }}
-  linux:
-    needs: changes
-    if: needs.changes.outputs.linux_run == 'true'
-    runs-on: ${{ (github.event.pull_request.head.repo.fork || vars.IFT_RUNNERS == 'off') && 'ubuntu-24.04' || 'ift-vm' }}
-    timeout-minutes: 90
-    env:
-      CC: gcc
-      CXX: g++
-      CMAKE_C_COMPILER_LAUNCHER: ccache
-      CMAKE_CXX_COMPILER_LAUNCHER: ccache
-      CCACHE_DIR: ${{ github.workspace }}/_build/ccache
-      CCACHE_MAXSIZE: 256M
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-    - uses: ./.github/actions/setup-native
-    - name: Install compiler cache
-      run: sudo apt-get install -y ccache
-    - name: Identify compiler and dependency ABI
-      id: toolchain
-      run: |
-        { "$CXX" --version; dpkg-query -W 'libboost*' 'libhdf5*'; } > "$RUNNER_TEMP/toolchain"
-        echo "key=$(sha256sum "$RUNNER_TEMP/toolchain" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
-    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      id: cache
-      with:
-        path: _build/ccache
-        key: native-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-${{ github.run_id }}-${{
-          github.run_attempt }}
-        restore-keys: native-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-
-    - name: Build and test native code
-      run: |
-        cmake --preset dev -B _build/ci \
-          -DCMAKE_INSTALL_PREFIX="$PWD/_build/ci/install" \
-          -DCMAKE_CXX_STANDARD=17 -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DALPS_BUILD_APPLICATIONS=ON -DALPS_ENABLE_MPI=OFF
-        cmake --build _build/ci
-        ctest --test-dir _build/ci --output-on-failure --output-junit ctest.xml --no-tests=error
-        cmake --install _build/ci
-    - name: Test editable bindings and installed SDK
-      run: bash .github/scripts/test-editable-bindings.sh
-    - name: Compiler cache statistics
-      if: always()
-      run: ccache --show-stats --verbose
-    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: '!cancelled() && steps.cache.outcome == ''success'' && (github.event_name != ''pull_request'' || github.event.pull_request.head.repo.full_name
-        == github.repository)'
-      with:
-        path: _build/ccache
-        key: ${{ steps.cache.outputs.cache-primary-key }}
-    - name: Summarize tests
-      run: python .github/scripts/junit_summary.py '_build/ci/*.xml' '_build/mpi/*.xml'
-      if: always()
-    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-      if: always()
-      with:
-        name: native-linux
-        path: |
-          _build/ci/*.xml
-          _build/mpi/*.xml
-          _build/ci/Testing/Temporary/**
-    - name: Record pass marker
-      if: needs.changes.outputs.linux_key != ''
-      run: mkdir -p .ci-passed && echo "$KEY" > .ci-passed/key
-      env:
-        KEY: ${{ needs.changes.outputs.linux_key }}
-    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: needs.changes.outputs.linux_key != ''
-      with:
-        path: .ci-passed
-        key: pass-linux-${{ needs.changes.outputs.linux_key }}
+        python3 - >> "$GITHUB_OUTPUT" <<'PY'
+        import json, os
+        u22 = dict(image="ubuntu-22.04", base="ubuntu:22.04", packages="gcc-11 g++-11 clang-15", boost="1.76.0")
+        u24 = dict(image="ubuntu-24.04", base="ubuntu:24.04", packages="gcc-14 g++-14 clang-19", boost="")
+        deb = dict(image="debian-12", base="debian:12", packages="gcc-12 g++-12 clang-16", boost="1.81.0")
+        roc = dict(image="rocky-9", base="rockylinux/rockylinux:9", packages="gcc-toolset-13-gcc gcc-toolset-13-gcc-c++ clang", boost="1.86.0")
+        fed = dict(image="fedora", base="fedora:latest", packages="clang", boost="")
+        gts = "/opt/rh/gcc-toolset-13/root/usr/bin/"
+        jobs = [(u22, "gcc-11", "g++-11"), (u22, "clang-15", "clang++-15"), (deb, "gcc-12", "g++-12"),
+                (deb, "clang-16", "clang++-16"), (u24, "gcc-14", "g++-14"), (u24, "clang-19", "clang++-19"),
+                (roc, gts + "gcc", gts + "g++"), (roc, "clang", "clang++"), (fed, "gcc", "g++"), (fed, "clang", "clang++")]
+        only = os.environ["ONLY"]
+        print("include=" + json.dumps([dict(i, cc=c, cxx=x) for i, c, x in jobs if only in ("all", i["image"], i["image"] + "/" + c)]))
+        PY
   platforms:
     name: ${{ matrix.image }} / ${{ matrix.cc }}
-    needs: changes
-    if: needs.changes.outputs.platforms_run == 'true'
-    # Fork pull requests run on GitHub's machines, everything else on the IFT runner VMs.
-    # Setting the repo variable IFT_RUNNERS to 'off' sends every job to GitHub's machines,
-    # for when no workstation is free (here and in compatibility.yml, ci-images.yml, _wheels.yml).
-    runs-on: ${{ (github.event.pull_request.head.repo.fork || vars.IFT_RUNNERS == 'off') && 'ubuntu-24.04' || 'ift-vm' }}
-    container:
-      image: ghcr.io/alpsim/alps-ci:${{ matrix.image }}
-      credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
-    timeout-minutes: 90
+    needs: matrix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        include:
-        - image: ubuntu-22.04
-          cc: gcc-11
-          cxx: g++-11
-        - image: ubuntu-22.04
-          cc: clang-15
-          cxx: clang++-15
-        - image: debian-12
-          cc: gcc-12
-          cxx: g++-12
-        - image: debian-12
-          cc: clang-16
-          cxx: clang++-16
-        - image: ubuntu-24.04
-          cc: gcc-14
-          cxx: g++-14
-        - image: ubuntu-24.04
-          cc: clang-19
-          cxx: clang++-19
-        - image: rocky-9
-          cc: /opt/rh/gcc-toolset-13/root/usr/bin/gcc
-          cxx: /opt/rh/gcc-toolset-13/root/usr/bin/g++
-        - image: rocky-9
-          cc: clang
-          cxx: clang++
-        - image: fedora
-          cc: gcc
-          cxx: g++
-        - image: fedora
-          cc: clang
-          cxx: clang++
+        include: ${{ fromJSON(needs.matrix.outputs.include) }}
     env:
+      IMAGE: alps-ci:${{ matrix.image }}
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
-      CMAKE_C_COMPILER_LAUNCHER: ccache
-      CMAKE_CXX_COMPILER_LAUNCHER: ccache
-      CCACHE_MAXSIZE: 256M
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
+        repository: ${{ inputs.repository }}
+        ref: ${{ inputs.ref }}
         persist-credentials: false
-    - name: Identify compiler and dependencies
-      id: toolchain
+    - name: Build the image (as ci-images.yml)
+      env:
+        BASE: ${{ matrix.base }}
+        PACKAGES: ${{ matrix.packages }}
+        BOOST: ${{ matrix.boost }}
       run: |
-        # In a container job, github.workspace is the host's path. GITHUB_WORKSPACE is the
-        # container's, where the cache steps restore and save _build/ccache.
-        echo "CCACHE_DIR=$GITHUB_WORKSPACE/_build/ccache" >> "$GITHUB_ENV"
-        { cat /etc/os-release; "$CXX" --version; ls /opt/boost/lib 2>/dev/null || true; ls /opt/nfft/lib 2>/dev/null || true; } > "$RUNNER_TEMP/toolchain"
-        echo "key=$(sha256sum "$RUNNER_TEMP/toolchain" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
-        "$CXX" --version | head -1
-    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      id: cache
-      with:
-        path: _build/ccache
-        key: platform-${{ matrix.image }}-${{ steps.toolchain.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
-        restore-keys: platform-${{ matrix.image }}-${{ steps.toolchain.outputs.key }}-
-    # The images provide NFFT3 in /opt/nfft (.github/ci-images/install.sh).
-    - name: Build and test native code
+        git log -1 --format='%H %s'
+        NFFT=$(sed -n 's/^  NFFT: //p' .github/workflows/ci-images.yml); echo "NFFT=$NFFT"
+        docker build --pull -f .github/ci-images/Dockerfile \
+          --build-arg BASE="$BASE" --build-arg PACKAGES="$PACKAGES" --build-arg BOOST="$BOOST" --build-arg NFFT="$NFFT" \
+          -t "$IMAGE" . > "$RUNNER_TEMP/image.log" 2>&1 || { tail -60 "$RUNNER_TEMP/image.log"; exit 1; }
+        docker run -d --name ci -v "$PWD:/work" -w /work -e CC -e CXX "$IMAGE" sleep infinity
+        docker exec ci bash -c 'grep PRETTY /etc/os-release; "$CXX" --version | head -1'
+    - name: Build and test native code (the steps of ci.yml)
+      id: native
       run: |
+        docker exec -i ci bash -e <<'E'
         cmake --preset dev -B _build/ci \
           -DCMAKE_INSTALL_PREFIX="$PWD/_build/ci/install" \
           -DCMAKE_CXX_STANDARD=17 -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DALPS_ENABLE_MPI=OFF -DALPS_ENABLE_NFFT=ON
         cmake --build _build/ci
         ctest --test-dir _build/ci --output-on-failure --output-junit ctest.xml --no-tests=error
-    - name: Compiler cache statistics
-      if: always()
-      run: ccache --show-stats
-    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: '!cancelled() && steps.cache.outcome == ''success'' && !github.event.pull_request.head.repo.fork'
-      with:
-        path: _build/ccache
-        key: ${{ steps.cache.outputs.cache-primary-key }}
-    - name: Summarize tests
-      run: python .github/scripts/junit_summary.py '_build/ci/*.xml'
-      if: always()
-    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-      if: always()
-      with:
-        name: native-${{ matrix.image }}-${{ strategy.job-index }}
-        path: |
-          _build/ci/*.xml
-          _build/ci/Testing/Temporary/**
-  platforms_pass:
-    name: Record platform matrix pass
-    needs:
-    - changes
-    - platforms
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-    - name: Record pass marker
-      if: needs.changes.outputs.platforms_key != ''
-      run: mkdir -p .ci-passed && echo "$KEY" > .ci-passed/key
-      env:
-        KEY: ${{ needs.changes.outputs.platforms_key }}
-    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: needs.changes.outputs.platforms_key != ''
-      with:
-        path: .ci-passed
-        key: pass-platforms-${{ needs.changes.outputs.platforms_key }}
-  mpi:
-    needs: changes
-    if: needs.changes.outputs.mpi_run == 'true'
-    runs-on: ${{ (github.event.pull_request.head.repo.fork || vars.IFT_RUNNERS == 'off') && 'ubuntu-24.04' || 'ift-vm' }}
-    timeout-minutes: 90
-    env:
-      CC: clang-18
-      CXX: clang++-18
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-    - uses: ./.github/actions/setup-native
-    - name: Install MPI and Clang
-      run: sudo apt-get install -y clang-18 libopenmpi-dev openmpi-bin libfftw3-dev
-    - name: Build MPI integration and representative serial tests
+        E
+    # Not in ci.yml: its platform jobs leave the applications out.
+    - name: Build and test dca and ctaux
+      id: solver
+      if: '!cancelled()'
       run: |
-        cmake --preset mpi -B _build/ci \
+        docker exec -i ci bash -e <<'E'
+        cmake --preset dev -B _build/ci -DALPS_BUILD_APPLICATIONS=ON \
           -DCMAKE_INSTALL_PREFIX="$PWD/_build/ci/install" \
-          -DCMAKE_CXX_STANDARD=17 -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DALPS_BUILD_APPLICATIONS=ON -DMPIEXEC_PREFLAGS=--oversubscribe
-        cmake --build _build/ci --target observableset_mpi parameters_mpi mc_runner_mpi comm_mpi filelock_mpi halt_mpi info_test_mpi message_mpi process_mpi collect_mpi dmft_ctint_thermalization_mpi dmft_cthyb_segment_exact dmft_cthyb_exact dmft_ctint_max_order dmft_ctint_sign opendf_mpi_tests mc_runner params_hdf5 params_plain_group osiris_dump_serialization citation_runtime citation_scheduler_mpi scheduler_runs_mpi \
-          mpi_utils_env mpi_utils_comm mpi_utils_bcast mpi_utils_reduce mpi_utils_env_exceptions1 mpi_utils_env_exceptions2 aleav2_mpi_twogauss \
-          gf_one_index_gf_test_mpi gf_four_index_gf_test_mpi gf_four_index_gf_test_mismatched_mpi gf_four_index_gf_test_mismatched-tail_mpi \
-          gf_multiarray_bcast_mpi gf_mesh_test_mpi gf_new_test_mpi gf_new_tail_test_mpi \
-          accumulators_mpi_merge accumulators_mpi_merge_uneven accumulators_repeated_merge accumulators_zero_vector_mpi \
-          params_serialize_variant_mpi params_dictionary_bcast_mpi params_bcast_mpi \
-          mc_sum_mpi mc_reduce mc_signed_obs mc_custom_scheduler mc_reduce_unavailable_results \
-          spinmc qwl qwl_evaluate
-    - name: Test two- and three-rank MPI
-      run: ctest --test-dir _build/ci -L '^mpi$' -LE '^cli$' --output-on-failure --output-junit mpi.xml --no-tests=error
-    - name: Test the legacy scheduler with two and three ranks
-      run: ctest --test-dir _build/ci -R '^scheduler[.]scheduler_runs_mpi[.]' --output-on-failure --output-junit scheduler-mpi.xml --no-tests=error
-    - name: Test serial behavior with MPI enabled
-      run: ctest --test-dir _build/ci -R '^[^.]+\.(mc_runner|params_hdf5|params_plain_group|osiris_dump_serialization)\.'
-        --output-on-failure --output-junit ctest.xml --no-tests=error
-    - name: Install an MPI-enabled SDK and test its consumer contracts
-      run: |
-        cmake --preset mpi -B _build/sdk \
-          -DCMAKE_INSTALL_PREFIX="$PWD/_build/sdk/install" \
-          -DCMAKE_CXX_STANDARD=17 -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DALPS_BUILD_APPLICATIONS=OFF -DALPS_BUILD_TESTING=OFF
-        cmake --build _build/sdk
-        cmake --install _build/sdk
-        cmake -S tests/cmake/consumer -B _build/consumer -DCMAKE_BUILD_TYPE=Release \
-          -DALPS_DIR="$PWD/_build/sdk/install/share/alps"
-        cmake --build _build/consumer
-        ctest --test-dir _build/consumer --output-on-failure --output-junit "$PWD/_build/ci/sdk.xml" --no-tests=error
-    - name: Check the parapack MPI tutorials against the installed SDK
-      run: |
-        cmake --install _build/sdk --component tutorials
-        cmake -S _build/sdk/install/share/alps/tutorials/examples -B _build/examples -DCMAKE_BUILD_TYPE=Release \
-          -DALPS_DIR="$PWD/_build/sdk/install/share/alps" -DMPIEXEC_PREFLAGS=--oversubscribe
-        cmake --build _build/examples --target exchange
-        ctest --test-dir _build/examples -R '^exchange_mpi$' --output-on-failure --output-junit "$PWD/_build/ci/tutorials-mpi.xml" --no-tests=error
-    - name: Summarize tests
-      run: python .github/scripts/junit_summary.py '_build/ci/*.xml' '_build/mpi/*.xml'
-      if: always()
-    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-      if: always()
-      with:
-        name: native-mpi
-        path: |
-          _build/ci/*.xml
-          _build/mpi/*.xml
-          _build/ci/Testing/Temporary/**
-    - name: Record pass marker
-      if: needs.changes.outputs.mpi_key != ''
-      run: mkdir -p .ci-passed && echo "$KEY" > .ci-passed/key
-      env:
-        KEY: ${{ needs.changes.outputs.mpi_key }}
-    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: needs.changes.outputs.mpi_key != ''
-      with:
-        path: .ci-passed
-        key: pass-mpi-${{ needs.changes.outputs.mpi_key }}
-  macos:
-    needs: changes
-    if: needs.changes.outputs.macos_run == 'true'
-    # The VT Mac mini runs one throw-away macOS 15 VM per job. Fork pull requests,
-    # and every job while the repo variable VT_MACOS is 'off', use GitHub's macos-15.
-    runs-on: ${{ (github.event.pull_request.head.repo.fork || vars.VT_MACOS == 'off') && 'macos-15' || 'vt-macos' }}
-    timeout-minutes: 90
-    env:
-      CMAKE_BUILD_PARALLEL_LEVEL: ${{ (github.event.pull_request.head.repo.fork || vars.VT_MACOS == 'off') && '2' || '4' }}
-      CC: clang
-      CXX: clang++
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-    - uses: ./.github/actions/setup-native
-    - name: Build native tests and validate the installed SDK
-      run: |
-        cmake --preset dev -B _build/ci \
-          -DCMAKE_INSTALL_PREFIX="$PWD/_build/ci/install" \
-          -DCMAKE_CXX_STANDARD=17 -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DALPS_ENABLE_MPI=OFF
-        cmake --build _build/ci
-        ctest --test-dir _build/ci --output-on-failure --output-junit ctest.xml --no-tests=error
-        cmake --install _build/ci
-        python -m pytest tests/cmake/test_sdk_contracts.py -q \
-          -k 'installed_sdk_preserves_parent_settings or relocated_sdk' --junitxml=_build/ci/sdk.xml
-    - name: Summarize tests
-      run: python .github/scripts/junit_summary.py '_build/ci/*.xml' '_build/mpi/*.xml'
-      if: always()
-    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-      if: always()
-      with:
-        name: native-macos
-        path: |
-          _build/ci/*.xml
-          _build/mpi/*.xml
-          _build/ci/Testing/Temporary/**
-    - name: Record pass marker
-      if: needs.changes.outputs.macos_key != ''
-      run: mkdir -p .ci-passed && echo "$KEY" > .ci-passed/key
-      env:
-        KEY: ${{ needs.changes.outputs.macos_key }}
-    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: needs.changes.outputs.macos_key != ''
-      with:
-        path: .ci-passed
-        key: pass-macos-${{ needs.changes.outputs.macos_key }}
-  debug:
-    name: Native debug build with assertions
-    needs: changes
-    if: needs.changes.outputs.debug_run == 'true'
-    runs-on: ${{ (github.event.pull_request.head.repo.fork || vars.IFT_RUNNERS == 'off') && 'ubuntu-24.04' || 'ift-vm' }}
-    timeout-minutes: 90
-    env:
-      CC: gcc
-      CXX: g++
-      CMAKE_C_COMPILER_LAUNCHER: ccache
-      CMAKE_CXX_COMPILER_LAUNCHER: ccache
-      CCACHE_DIR: ${{ github.workspace }}/_build/ccache
-      CCACHE_MAXSIZE: 256M
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-    - uses: ./.github/actions/setup-native
-    - name: Install compiler cache and NFFT
-      run: sudo apt-get install -y ccache libnfft3-dev libfftw3-dev
-    - name: Identify compiler and dependency ABI
-      id: toolchain
-      run: |
-        { "$CXX" --version; dpkg-query -W 'libboost*' 'libhdf5*' 'libnfft3*'; } > "$RUNNER_TEMP/toolchain"
-        echo "key=$(sha256sum "$RUNNER_TEMP/toolchain" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
-    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      id: cache
-      with:
-        path: _build/ccache
-        key: debug-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-${{ github.run_id }}-${{
-          github.run_attempt }}
-        restore-keys: debug-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-
-    # The other native jobs build Release, where assert() is compiled out.
-    # This one keeps assertions on and builds the applications too, so a
-    # failing assert in dmrg, spinmc or the QMC codes fails CI instead of
-    # silently continuing in the Release binaries. It also builds
-    # CT-HYB-SEGMENT's optional NFFT measurements, which no other job does.
-    - name: Build and test with assertions enabled
-      run: |
-        cmake --preset debug -B _build/debug \
-          -DCMAKE_INSTALL_PREFIX="$PWD/_build/debug/install" \
           -DCMAKE_CXX_STANDARD=17 -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DALPS_ENABLE_MPI=OFF -DALPS_ENABLE_NFFT=ON
-        cmake --build _build/debug
-        ctest --test-dir _build/debug --output-on-failure --output-junit ctest.xml --no-tests=error
-    - name: Compiler cache statistics
-      if: always()
-      run: ccache --show-stats --verbose
-    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: '!cancelled() && steps.cache.outcome == ''success'' && (github.event_name != ''pull_request'' || github.event.pull_request.head.repo.full_name
-        == github.repository)'
-      with:
-        path: _build/ccache
-        key: ${{ steps.cache.outputs.cache-primary-key }}
+        cmake --build _build/ci --target src/apps/dmft/dca/all src/apps/dmft/ctaux/all
+        ctest --test-dir _build/ci -R '[.](dca_|ctaux_)' --output-on-failure --output-junit solver.xml --no-tests=error
+        E
+    - name: Build and test opendf and opendf_run
+      if: '!cancelled()'
+      run: |
+        docker exec -i ci bash -e <<'E'
+        [ -d src/apps/dmft/opendf ] || { echo "no opendf in this version"; exit 0; }
+        cmake --build _build/ci --target src/apps/dmft/opendf/all
+        ctest --test-dir _build/ci -R '[.]opendf_tests[.]' --output-on-failure --output-junit opendf.xml --no-tests=error
+        python -m pytest src/apps/dmft/opendf/tests -q
+        # a short real run
+        export PATH=$PWD/_build/ci/bin:$PATH
+        mkdir _build/chain; cd _build/chain
+        ../../src/apps/dmft/opendf/scripts/opendf_run --dca.LATTICE_LIBRARY=/work/src/apps/dmft/dca/libcluster/cluster.xml \
+          --lattice=square --U=2 --BETA=3 --dmft_iterations=4 --dmft_sweeps=20000 --NOMEGA4=8 --NOMEGA4_BOSE=2 --kpts=16
+        E
     - name: Summarize tests
-      run: python .github/scripts/junit_summary.py '_build/debug/*.xml'
       if: always()
-    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-      if: always()
-      with:
-        name: native-debug
-        path: |
-          _build/debug/*.xml
-          _build/debug/Testing/Temporary/**
-    - name: Record pass marker
-      if: needs.changes.outputs.debug_key != ''
-      run: mkdir -p .ci-passed && echo "$KEY" > .ci-passed/key
-      env:
-        KEY: ${{ needs.changes.outputs.debug_key }}
-    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: needs.changes.outputs.debug_key != ''
-      with:
-        path: .ci-passed
-        key: pass-debug-${{ needs.changes.outputs.debug_key }}
-  sanitizers:
-    name: Native address and undefined behavior sanitizers
-    needs: changes
-    if: needs.changes.outputs.sanitizers_run == 'true'
-    runs-on: ${{ (github.event.pull_request.head.repo.fork || vars.IFT_RUNNERS == 'off') && 'ubuntu-24.04' || 'ift-vm' }}
-    timeout-minutes: 60
-    env:
-      CC: clang-18
-      CXX: clang++-18
-      CMAKE_BUILD_PARALLEL_LEVEL: ${{ (github.event.pull_request.head.repo.fork || vars.IFT_RUNNERS == 'off') && '2' || '8' }}  # ASan: more memory per process
-      ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1
-      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-    - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-      with:
-        python-version: '3.12'
-        cache: pip
-        cache-dependency-path: .github/workflows/ci.yml
-    - name: Install native prerequisites
       run: |
-        sudo apt-get update
-        sudo apt-get install -y clang-18 llvm-18 libboost-all-dev libgtest-dev libhdf5-dev libblas-dev liblapack-dev libeigen3-dev libnfft3-dev libfftw3-dev
-        python -m pip install 'cmake>=3.27' ninja pytest numpy h5py
-    # The applications are configured so that ctaux (which needs NFFT) and dca
-    # can be built; only the targets named here are.
-    - name: Build instrumented components and tests
-      run: |
-        cmake --preset sanitizers -B _build/sanitizers \
-          -DCMAKE_INSTALL_PREFIX="$PWD/_build/sanitizers/install" \
-          -DCMAKE_CXX_STANDARD=17 -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DALPS_ENABLE_MPI=OFF \
-          -DALPS_BUILD_APPLICATIONS=ON -DALPS_ENABLE_NFFT=ON
-        cmake --build _build/sanitizers --target runtime_correctness hdf5_memory hdf5_valgrind hdf5_multi_array hdf5_multi_array_elements hdf5_exceptions hdf5_fortran_string observableset_hdf5 testobservableset params_hdf5 params_plain_group osiris_dump_serialization mc_runner gf_tensor_hdf5_test ctaux_exact_test
-    - name: Run instrumented native tests
-      run: ctest --test-dir _build/sanitizers -R '^[^.]+\.(runtime_correctness|hdf5_memory|hdf5_valgrind|hdf5_multi_array|hdf5_multi_array_elements|hdf5_exceptions|hdf5_fortran_string|observableset_hdf5|testobservableset|params_hdf5|params_plain_group|osiris_dump_serialization|mc_runner|gf_tensor_hdf5_test|ctaux_exact_test)\.'
-        --output-on-failure --output-junit ctest.xml --no-tests=error
-    - name: Summarize sanitizer tests
-      if: always()
-      run: python .github/scripts/junit_summary.py _build/sanitizers/ctest.xml
-    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-      if: always()
-      with:
-        name: native-sanitizer-reports
-        path: |
-          _build/sanitizers/ctest.xml
-          _build/sanitizers/Testing/Temporary/**
-          _build/sanitizers/**/*.actual
-          _build/sanitizers/CMakeFiles/CMakeConfigureLog.yaml
-    - name: Record pass marker
-      if: needs.changes.outputs.sanitizers_key != ''
-      run: mkdir -p .ci-passed && echo "$KEY" > .ci-passed/key
-      env:
-        KEY: ${{ needs.changes.outputs.sanitizers_key }}
-    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: needs.changes.outputs.sanitizers_key != ''
-      with:
-        path: .ci-passed
-        key: pass-sanitizers-${{ needs.changes.outputs.sanitizers_key }}
-  packaging:
-    needs: changes
-    if: needs.changes.outputs.packaging_run == 'true'
-    uses: ./.github/workflows/_wheels.yml
-  packaging_pass:
-    name: Record packaging pass
-    needs:
-    - changes
-    - packaging
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-    - name: Record pass marker
-      if: needs.changes.outputs.packaging_key != ''
-      run: mkdir -p .ci-passed && echo "$KEY" > .ci-passed/key
-      env:
-        KEY: ${{ needs.changes.outputs.packaging_key }}
-    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: needs.changes.outputs.packaging_key != ''
-      with:
-        path: .ci-passed
-        key: pass-packaging-${{ needs.changes.outputs.packaging_key }}
-  status:
-    name: CI
-    # A superseded master run is cancelled and its status skipped, not failed;
-    # the next push tests what it left out. On a PR the status always reports.
-    if: ${{ github.event_name == 'pull_request' && always() || !cancelled() }}
-    needs:
-    - changes
-    - static
-    - linux
-    - platforms
-    - mpi
-    - macos
-    - debug
-    - sanitizers
-    - packaging
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-    - env:
-        RESULTS: ${{ toJSON(needs) }}
-      run: |
-        python - <<'CODE'
-        import json, os
-        results = json.loads(os.environ['RESULTS'])
-        assert results.pop('changes')['result'] == 'success', 'change detection failed'
-        assert all(job['result'] in ('success', 'skipped') for job in results.values()), results
-        CODE
-defaults:
-  run:
-    shell: bash
-env:
-  CMAKE_BUILD_PARALLEL_LEVEL: ${{ (github.event.pull_request.head.repo.fork || vars.IFT_RUNNERS == 'off') && '4' || '16' }}  # IFT runner VMs: 8 vCPUs, oversubscribed 2x; GitHub's: 4
-  CTEST_PARALLEL_LEVEL: 2
-  CMAKE_GENERATOR: Ninja
-  ALPS_DIR: ${{ github.workspace }}/_build/ci/install/share/alps
-  PIP_ONLY_BINARY: ':all:'
+        docker exec ci python .github/scripts/junit_summary.py '_build/ci/*.xml' | tail -40

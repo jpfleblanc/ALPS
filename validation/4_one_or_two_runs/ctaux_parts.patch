@@ -1,0 +1,54 @@
+--- a/src/apps/dmft/ctaux/ctauxmain.cpp
++++ b/src/apps/dmft/ctaux/ctauxmain.cpp
+@@ -12,6 +12,8 @@
+ /// @file ctauxmain.cpp
+ /// @brief the ctaux program, and the evaluation of the results
+ 
++#include <chrono>
++#include <cstdlib>
+ #include <exception>
+ #include <iostream>
+ 
+@@ -87,7 +89,29 @@
+     // wall-clock schedule, so it ran many more sweeps than requested.)
+     {
+       alps::signal signals;
+-      while(sim.CTAUX::fraction_completed()<1. && !sim.time_is_up() && signals.empty()){
++      // FOR THE COMPARISON ONLY: with CTAUX_PARTS=n and CTAUX_PART_SWEEPS=m, one Markov chain per rank is cut into
++      // n consecutive parts of m measured sweeps. Each part goes to part_<i>.h5 (the last to sim.h5) and the accumulators are
++      // emptied after it. The chain is not touched, and the number of samples per part does not depend on the load.
++      const char *np=std::getenv("CTAUX_PARTS"), *ns=std::getenv("CTAUX_PART_SWEEPS");
++      const int n_parts=np?std::atoi(np):0, part_sweeps=ns?std::atoi(ns):0;
++      if(n_parts>0 && part_sweeps>0){
++        while(!sim.is_thermalized_public()){ sim.update(); sim.measure(); }
++        sim.reset_measurements();
++        const auto start=std::chrono::steady_clock::now();
++        for(int i=0;i<n_parts;++i){
++          for(int j=0;j<part_sweeps;++j){ sim.update(); sim.measure(); }
++          if(rank==0) std::cout<<"part "<<i<<" ends at "<<std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count()<<" s"<<std::endl;
++          if(i==n_parts-1) break;
++          alps::results_type<CTAUX>::type part=alps::collect_results(sim);
++          if(rank==0){
++            alps::hdf5::archive ar("part_"+std::to_string(i)+".h5","w");
++            ar << alps::make_pvp("/parameters", parms);
++            ar << alps::make_pvp("/simulation/results", part);
++          }
++          sim.reset_measurements();
++        }
++      }
++      else while(sim.CTAUX::fraction_completed()<1. && !sim.time_is_up() && signals.empty()){
+         sim.update();
+         sim.measure();
+       }
+--- a/src/apps/dmft/ctaux/ctauxsim.h
++++ b/src/apps/dmft/ctaux/ctauxsim.h
+@@ -53,6 +53,9 @@
+   /// true once this rank has run for MAX_TIME seconds
+   bool time_is_up() const;
+   unsigned long sweeps_done() const { return sweeps; }
++  // FOR THE COMPARISON ONLY
++  bool is_thermalized_public() const { return is_thermalized(); }
++  void reset_measurements() { measurements.reset(); }
+ 
+   /// write G(K, iw_n) and G(K, tau) of the collected results to outfile_name
+   void evaluate_results(const alps::results_type<CTAUX>::type &results, const std::string &outfile_name);

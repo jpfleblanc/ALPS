@@ -1,0 +1,36 @@
+diff --git a/src/apps/dmft/ctaux/ctauxmain.cpp b/src/apps/dmft/ctaux/ctauxmain.cpp
+index c442c17c5..31bff507b 100644
+--- a/src/apps/dmft/ctaux/ctauxmain.cpp
++++ b/src/apps/dmft/ctaux/ctauxmain.cpp
+@@ -12,7 +12,9 @@
+ /// @file ctauxmain.cpp
+ /// @brief the ctaux program, and the evaluation of the results
+ 
++#include <cstdlib>
+ #include <exception>
++#include <vector>
+ #include <iostream>
+ 
+ #include "alps/config.hpp"
+@@ -87,10 +89,20 @@ int main(int argc, char *argv[]) {
+     // wall-clock schedule, so it ran many more sweeps than requested.)
+     {
+       alps::signal signals;
+-      while(sim.CTAUX::fraction_completed()<1. && !sim.time_is_up() && signals.empty()){
++      // MEASUREMENT ONLY: sample for CTAUX_SAMPLING_SECONDS after the thermalization
++      while(sim.sweeps_done()<input.thermalization) sim.update();
++      const char *limit_text=std::getenv("CTAUX_SAMPLING_SECONDS");
++      const double limit=limit_text ? std::atof(limit_text) : 1e99;
++      comm.barrier();
++      const double start=MPI_Wtime();
++      while(sim.CTAUX::fraction_completed()<1. && MPI_Wtime()-start<limit && signals.empty()){
+         sim.update();
+         sim.measure();
+       }
++      double mine[2]={MPI_Wtime()-start, double(sim.sweeps_done()-input.thermalization)/input.n_meas};
++      std::vector<double> all(2*comm.size());
++      MPI_Gather(mine,2,MPI_DOUBLE,all.data(),2,MPI_DOUBLE,0,MPI_COMM_WORLD);
++      if(rank==0) for(int r=0;r<comm.size();++r) std::cout<<"BENCH rank "<<r<<" seconds "<<all[2*r]<<" samples "<<(long)all[2*r+1]<<std::endl;
+       if(rank==0)
+         std::cout<<"rank 0 stopped after "<<sim.sweeps_done()<<" sweeps"
+                  <<(sim.CTAUX::fraction_completed()>=1.?"":(signals.empty()?" (MAX_TIME reached)":" (signal received)"))<<std::endl;

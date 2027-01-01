@@ -1,0 +1,23 @@
+quantity,case,ratio,low,high
+impurity Im G(iω₀),"U/t = 6, a quarter of the time for G4",0.932,0.730,1.182
+impurity Im G(iω₀),"U/t = 6, half of the time for G4",0.999,0.783,1.248
+impurity Im G(iω₀),"U/t = 2, a quarter of the time for G4 (earlier test)",0.735,0.524,1.010
+impurity Im Σ(iω₀),"U/t = 6, a quarter of the time for G4",0.932,0.734,1.193
+impurity Im Σ(iω₀),"U/t = 6, half of the time for G4",0.998,0.780,1.244
+impurity Im Σ(iω₀),"U/t = 2, a quarter of the time for G4 (earlier test)",0.735,0.521,1.010
+"G4↑↓(iω₀, −iω₀)","U/t = 6, a quarter of the time for G4",1.726,1.232,2.289
+"G4↑↓(iω₀, −iω₀)","U/t = 6, half of the time for G4",1.430,1.172,1.673
+"DF Im Σ(iω₀), (π,0)","U/t = 6, a quarter of the time for G4",1.846,1.315,2.488
+"DF Im Σ(iω₀), (π,0)","U/t = 6, half of the time for G4",1.573,1.283,1.904
+"DF Im Σ(iω₀), (π,0)","U/t = 2, a quarter of the time for G4 (earlier test)",0.704,0.495,0.971
+"DF Im Σ(iω₀), (π/2,π/2)","U/t = 6, a quarter of the time for G4",1.403,1.019,1.879
+"DF Im Σ(iω₀), (π/2,π/2)","U/t = 6, half of the time for G4",1.180,1.006,1.376
+"DF Im Σ(iω₀), (π/2,π/2)","U/t = 2, a quarter of the time for G4 (earlier test)",0.714,0.503,1.000
+"DF Im Σ(iω₁), (π,0)","U/t = 6, a quarter of the time for G4",0.853,0.584,1.223
+"DF Im Σ(iω₁), (π,0)","U/t = 6, half of the time for G4",0.833,0.579,1.185
+"DF charge χ(0,0), vertex part","U/t = 6, a quarter of the time for G4",2.888,2.279,3.589
+"DF charge χ(0,0), vertex part","U/t = 6, half of the time for G4",2.231,1.728,2.893
+"DF charge χ(0,0), vertex part","U/t = 2, a quarter of the time for G4 (earlier test)",1.538,1.042,2.439
+"DF spin χ(π,π), vertex part","U/t = 6, a quarter of the time for G4",6.060,3.914,8.492
+"DF spin χ(π,π), vertex part","U/t = 6, half of the time for G4",5.528,3.940,7.145
+"DF spin χ(π,π), vertex part","U/t = 2, a quarter of the time for G4 (earlier test)",2.381,1.724,3.125

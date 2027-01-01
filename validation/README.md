@@ -10,7 +10,7 @@ cp settings.sh my_settings.sh      # edit the paths
 python3 1_diagram_weights/first_second_order.py
 ```
 
-- **ALPS:** the branch of the pull request, built with `-DALPS_ENABLE_MPI=ON -DALPS_ENABLE_NFFT=ON`. The published results were made with `7944f688f`; later commits do not change them on 13 small inputs.
+- **ALPS:** the branch of the pull request, built with `-DALPS_ENABLE_MPI=ON -DALPS_ENABLE_NFFT=ON`. The published results were made with `7944f688f`. On 13 small inputs, `opendf` still gave the same results at `bcec40fca`.
 - **Python 3.9 or newer** with numpy, scipy, h5py and matplotlib. `mpirun` for the `ctaux` runs, g++ and Eigen for part 3.
 - **The original programs** are only needed to compare with them. They are not included here. Without them, parts 4 and 5, the short checks and the ALPS half of part 2 still run.
 
@@ -38,7 +38,8 @@ Times are for 7 processes on an 8-core Ryzen 7 5800X. All `ctaux` runs use seed 
 
 1. `build_variants.sh ALPS_BUILD variants`: `opendf` with one or both corrections undone (Ninja build, `7944f688f`). 1 minute.
 2. `ALPS_BIN=$PWD/variants/weight_undone python3 first_second_order.py`, and the same for the other builds.
-3. `run_variants.sh INPUT variants $DATA/variants`, then `separate.py`: the effect on Σ and the susceptibilities at U/t = 2. 5 minutes. Needs the input file of the original chain (part 2).
+3. `same_atom_input.py`: all versions on the Hubbard atom as input. Seconds.
+4. `run_variants.sh INPUT variants $DATA/variants`, then `separate.py`: the effect on Σ and the susceptibilities at U/t = 2. 5 minutes. Needs the input file of the original chain (part 2).
 
 ## 2. Reference chain at U/t = 2, T/t = 1/3 (#4, #10)
 

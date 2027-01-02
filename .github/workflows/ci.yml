@@ -104,7 +104,7 @@ jobs:
         export PATH=$PWD/_build/ci/bin:$PATH
         mkdir _build/chain; cd _build/chain
         ../../src/apps/dmft/opendf/scripts/opendf_run --dca.LATTICE_LIBRARY=/work/src/apps/dmft/dca/libcluster/cluster.xml \
-          --lattice=square --U=2 --BETA=3 --dmft_iterations=4 --dmft_sweeps=20000 --NOMEGA4=8 --NOMEGA4_BOSE=2 --kpts=16
+          --lattice=square --U=2 --BETA=3 --MAX_IT=4 --SWEEPS=20000 --NOMEGA4=8 --NOMEGA4_BOSE=2 --kpts=16
         E
     - name: Summarize tests
       if: always()

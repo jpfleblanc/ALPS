@@ -26,10 +26,12 @@ tolerance leaves for other compilers, and below what size an error would go unno
 | Crossing symmetry of the atomic vertex | relative 1e-12 | 1e-15 | Rounding. |
 | Vertex from the exact G4 of the atom | relative 1e-8 | 1e-14 | Rounding of the subtraction of the disconnected parts, divided by four small legs. |
 | Saved susceptibilities, interacting: explicit sums and the ladder equation | 1e-9 | 5e-16 | Rounding, for the vertex parts and the bubble on the grid. |
+| The same close to the instability (eigenvalue above 0.95) | relative 1e-9 | 5e-15 | Rounding. The series cut off after 100 steps is wrong by several percent. |
 | The same with the bubble over all frequencies | 1e-6 | 4e-8 | The program extrapolates the self-energy beyond the grid; the reference has the exact one of the atom. The wrong extrapolation (no U² term) gives 1e-5. |
 | Saved Σ: G = 1/(iω + μ − ε − Σ), Δ of the next step | 1e-11, 1e-12 | 7e-16, 9e-17 | Rounding. |
 | Saved Σ: sum of the fluctuation diagnostics | 1e-9 | 2e-11 | The residual of the dual fermion iterations, here 1e-12. |
 | Susceptibilities where the bare dual Green's function vanishes | relative 1e-5 | 6e-15 | They are compared with those for Δ = 1e-7 i, which differ from them in second order. |
+| Automatic against fixed mixing, and different starts: dual Green's function | relative 1e-6 | 3e-8 | The residual at which the iterations stop, 1e-10, enlarged by the slow convergence. |
 | Files written and read back | 1e-12 to 1e-14 | 2e-14 | Rounding. |
 
 The acceptance limits of the program itself, such as 1e-10 between the G of a `sim.h5` and its

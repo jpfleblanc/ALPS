@@ -31,6 +31,17 @@ It is a script without physics of its own: it runs `dca` with `ctaux` to converg
 measures the two-particle Green's function (`vertex/`), and then the ALPS `opendf` code on that result (`df/`). `opendf_run --help`
 lists the parameters. Each directory keeps its parameter file, log and command (`command.sh`). Not installed on Windows.
 
+The parameters of the dual fermion iterations can stand in the same file, or on the command line, for the whole calculation or with
+`--stage=df` for the last step alone. `opendf_run` passes them on to `opendf`, which has the same names and defaults:
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `df_sc_mix` | 0.5 | mixing at the start: the share of the new dual Green's function in each iteration, above 0 and at most 1 |
+| `update_df_mixing` | true | reduce the mixing automatically when the iterations cycle, and start them again; `false` keeps `df_sc_mix` |
+
+Several `opendf_run` with `processes` above 1 side by side on one computer can slow each other down, because each `mpirun` may
+bind its processes to the same cores; with Open MPI, `launcher = mpirun --bind-to none` avoids that.
+
 ## `opendf` on its own
 
 To try it without a DMFT calculation, use the Hubbard atom. Its warning is expected:
@@ -49,12 +60,19 @@ For another lattice, give `opendf_atomic` its dimension and hopping (`--dim`, `-
 - `kpts` must be the k-mesh of the DMFT calculation. Its default is 16, not the 32 of `opendf_run`.
 - `df_sc_iter=0` makes no dual fermion iteration: Σ and the susceptibilities are those of DMFT, for comparison. It is reported
   as not converged.
-- `resume` continues a run that ended without convergence, not one that was killed.
+- `df_sc_iter=1` makes one full step only with `df_sc_mix=1`; with the default 0.5 it is half a step.
+- `resume` continues a run that ended without convergence, not one that was killed. If the ladder diverged on the way, such a run
+  is refused (exit code 2, see below); `allow_bs_divergence=1` is needed to save and resume it.
+- At low temperature the iterations may cycle, or pass through a diverging ladder, before they converge. The default
+  `df_sc_mix=0.5` then usually needs fewer iterations than 1. If it still takes long, try 0.2. At high temperature 1 is
+  faster, with the same result: 4 iterations instead of 14 in the tutorial. At low temperature, also repeat the
+  calculation with a finer `kpts`: at U/t = 2, BETA = 14 and half filling, Im Σ(iω₀) at (π/2, π/2) is -0.061 with 32 and -0.052 with 80.
 
 `mpirun -n 8 opendf params.ini` gives the results of the serial run bit for bit, and pays when that takes more than about ten
 seconds. The work is divided over pairs of a bosonic frequency and a symmetry class of q (153 classes for 32×32 on the square
 lattice), so the processes can outnumber the bosonic frequencies. Start-up and file access are not divided. 64×64 k-points with 32
-positive fermionic and 5 bosonic frequencies took 63 s on one core and 9.2 s on eight (AMD Ryzen 7 5800X), with 71 MB per process.
+positive fermionic and 5 bosonic frequencies took 63 s on one core and 9.2 s on eight (AMD Ryzen 7 5800X, `df_sc_mix=1`), with 71 MB
+per process.
 Without `ALPS_ENABLE_MPI`, `mpirun` starts independent copies that all write the same file.
 
 ## Input from another solver
@@ -93,7 +111,7 @@ t, t′ and μ are taken from the run.
   better for Σ of the impurity, and for the dual fermion Σ above the lowest frequency.
 - **Start all runs from the same bath.** `opendf` refuses baths that differ by more than `ctaux_bath_tolerance`. If
   `dca.G0_OMEGA_INPUT` does not exist, `dca` only warns, starts from the noninteracting bath and writes it to that path.
-  `opendf_run` checks this; by hand, [`scripts/frozen_run.sh`](scripts/frozen_run.sh) does.
+  `opendf_run` checks this.
 
 `opendf` stops if the files do not belong together. It cannot see whether DMFT was converged.
 
@@ -120,10 +138,10 @@ part). k runs from 0 to 2π without the end point, and ω₀ is at half the leng
 
 | Entry | Meaning |
 |---|---|
-| `converged`, `iterations`, `diff` | whether the iterations reached `df_sc_cutoff`. If not, the result is saved all the same, with a warning and exit code 0. |
+| `converged`, `iterations`, `diff` | whether the iterations reached `df_sc_cutoff`. If not, a result with `ladder_valid` = 1 is saved all the same, with a warning and exit code 0. |
 | `ladder_valid` | 1 if the result is finite and the leading eigenvalue is below 1 at every q, in both channels, for the frequencies in the self-energy. |
 | `max_eigenvalue` | the largest of these eigenvalues; NaN if one is unknown. |
-| `divergent_points`, `unchecked_points`, `bs_unsummed` | number of points where the ladder diverges, where the eigenvalue solver failed, and where the series was not summed in the last iteration. |
+| `divergent_points`, `unchecked_points`, `bs_unsummed` | number of points where the ladder diverges, where the eigenvalue solver failed, and where the series was not summed: in the last iteration if converged, otherwise in any since the start or the last restart, because the unfinished result still depends on them. |
 | `susc_valid`, `susc_max_eigenvalue`, `susc_divergent_points`, `susc_unchecked_points` | the same for all bosonic frequencies of the vertex, which the susceptibilities cover. |
 | `dmft_mismatch` | largest difference between the k-averaged DMFT lattice Green's function and the impurity's. Above 1e-3 `opendf` warns. |
 | `nbosonic` | number of bosonic frequencies used. |
@@ -131,6 +149,9 @@ part). k runs from 0 to 2π without the end point, and ω₀ is at half the leng
 Exit codes: 0, results saved; 1, wrong options or input; 2, `ladder_valid` or `susc_valid` is 0, and only `/df/status` is saved.
 `--save_susc=0` saves the rest if only the susceptibilities are affected. `--allow_bs_divergence=1` saves everything, flagged, with
 NaN for the susceptibilities where the ladder diverges or was not checked.
+
+`ladder_valid` checks neither causality nor uniqueness. `opendf` warns if Im G(k, iω) > 0 at some ω > 0, and saves the result all
+the same. After a warning about a diverging ladder, repeat the calculation with another `df_sc_mix`: it should give the same solution.
 
 ## Comparison with other methods
 
@@ -156,8 +177,13 @@ Differences from the original program:
 - The first-order dual diagram enters with its full weight (it had weight ½).
 - `nbosonic` is by default all that the vertex has (it was 1).
 - The bubble at Ω ≠ 0 includes the last frequency of the grid.
-- A divergent ladder is reported and refused instead of being replaced by a truncated series; convergence and validity are
-  written to `/df/status`.
+- Where the determinant shows that the ladder diverges during the iterations, its series cut off after `n_bs_iter` steps is used,
+  as in the original. But such points are reported, and a result whose ladder diverges, or that still depends on a cut-off series,
+  is refused. Convergence and validity are written to `/df/status`.
+- The mixing `df_sc_mix` starts at 0.5 by default (it was 1). `df_sc_mix=1` gives the old start.
+- After the mixing was reduced, the iterations are judged by their own residuals, not by those before the restart. The original
+  sometimes reduced the mixing further than needed.
+- The residual that is compared with `df_sc_cutoff` does not depend on the mixing; the original multiplied it by the mixing.
 - The atomic-limit vertex (`opendf_atomic`, formerly `generate_atomic`) is corrected at Ω ≠ 0.
 - Susceptibilities are NaN instead of -1 where the ladder diverges. `spin_susc_full` and `charge_susc_full` are new. As upstream
   since 2016, `spin_susc` and `charge_susc` do not include the lattice bubble unless `add_lattice_bubble` is set, and then only on

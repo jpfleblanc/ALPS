@@ -87,13 +87,14 @@ TEST(cli, run_and_resume)
     EXPECT_NE(run(opendf_exe + common + " --resume=1 --t=2"), 0);
 }
 
-// Beyond the instability of the Hubbard atom "DMFT solution" (U = 16, beta = 8) the ladder
-// diverges: exit code 2, and no results in the file, neither new nor old.
+// The ladder of the Hubbard atom at U = 16, beta = 8 diverges, and with only two terms of its
+// series the iterations converge without returning below the instability. Such a solution is
+// refused: exit code 2, and no results in the file, neither new nor old.
 TEST(cli, divergent_ladder)
 {
     const std::string input = atomic_file("cli_divergent.h5", 16.0, 8.0);
     const std::string output = atomic_file("cli_valid2.h5", 4.0, 1.0);
-    const std::string lattice = " --lattice=square --kpts=4 --inp_section=atomic";
+    const std::string lattice = " --lattice=square --kpts=4 --n_bs_iter=2 --inp_section=atomic";
     ASSERT_EQ(run(opendf_exe + lattice + " --input=" + output + " --output=" + output), 0);
 
     // The log says it when it happens, once.
@@ -106,9 +107,13 @@ TEST(cli, divergent_ladder)
     EXPECT_EQ(text.find("the ladder series diverges", text.find(warning) + warning.size()), text.find("the ladder series diverges or was not summed: ")) << text;
     {
         alps::hdf5::archive ar(output, "r");
-        bool valid = true;
-        int divergent = 0;
+        bool valid = true, converged = false;
+        int divergent = 0, cut_off = 0;
         ar["/df/status/ladder_valid"] >> valid;
+        ar["/df/status/converged"] >> converged;
+        ar["/df/status/bs_unsummed"] >> cut_off;
+        EXPECT_TRUE(converged);
+        EXPECT_GT(cut_off, 0);
         ar["/df/status/divergent_points"] >> divergent;
         EXPECT_FALSE(valid);
         EXPECT_GT(divergent, 0);
@@ -180,6 +185,63 @@ TEST(cli, susceptibility_beyond_nbosonic)
     EXPECT_FALSE(alps::hdf5::archive(file, "r").is_group("/df/glat"));
     EXPECT_EQ(run(command + " --nbosonic=1 --save_susc=0"), 0);
     EXPECT_TRUE(alps::hdf5::archive(file, "r").is_group("/df/glat"));
+}
+
+// Without options the mixing starts at 0.5 and is reduced when the iterations cycle, as they do here.
+TEST(cli, default_mixing)
+{
+    const std::string file = atomic_file("cli_mixing.h5", 1.5, 1.5);
+    const std::string command = opendf_exe + " --lattice=square --kpts=4 --inp_section=atomic --input=" + file + " --output=" + file;
+    ASSERT_EQ(run(command), 0);
+    EXPECT_TRUE(read<bool>(file, "/df/status/converged"));
+    EXPECT_LT(read<double>(file, "/df/status/mixing"), 0.5);
+    // At a fixed mixing they go on cycling, through a diverging ladder: exit code 2, with the status.
+    ASSERT_EQ(run(command + " --update_df_mixing=false"), 2);
+    EXPECT_FALSE(read<bool>(file, "/df/status/converged"));
+    EXPECT_EQ(read<double>(file, "/df/status/mixing"), 0.5);
+}
+
+// An unfinished result that still contains a part of a cut-off series is refused. It can be saved and
+// resumed on request, and the resumed run does not forget it.
+TEST(cli, unfinished_after_a_cut_off_series)
+{
+    const std::string file = atomic_file("cli_unfinished.h5", 3.0, 2.0);
+    const std::string command = opendf_exe + " --lattice=square --kpts=4 --df_sc_mix=0.05 --inp_section=atomic --input=" +
+                                file + " --output=" + file;
+    EXPECT_EQ(run(command + " --df_sc_iter=10"), 2);
+    EXPECT_FALSE(alps::hdf5::archive(file, "r").is_group("/df/gd"));
+    ASSERT_EQ(run(command + " --df_sc_iter=10 --allow_bs_divergence=1"), 0);
+    ASSERT_EQ(run(command + " --df_sc_iter=1 --allow_bs_divergence=1 --resume=1"), 0);
+    EXPECT_FALSE(read<bool>(file, "/df/status/ladder_valid"));
+    EXPECT_EQ(run(command + " --df_sc_iter=2000 --resume=1"), 0);
+    EXPECT_TRUE(read<bool>(file, "/df/status/converged"));
+    EXPECT_TRUE(read<bool>(file, "/df/status/ladder_valid"));
+}
+
+// A converged solution with a convergent ladder need not be causal. That is a warning, not an error.
+TEST(cli, causality_warning)
+{
+    const std::string log = opendf_test::temp_file("cli_causality.log");
+    for (bool causal : {true, false}) {
+        const std::string file = causal ? atomic_file("cli_causal.h5", 4.0, 1.0) : atomic_file("cli_acausal.h5", 2.0, 2.5);
+        const int status = std::system((opendf_exe + " --lattice=square --kpts=4 --df_sc_iter=1000 --inp_section=atomic --input=" + file +
+                                        " --output=" + file + " > /dev/null 2> " + log).c_str());
+        EXPECT_EQ(WIFEXITED(status) ? WEXITSTATUS(status) : -1, 0);
+        // The number in the warning is that of the Green's function in the file.
+        int points = 0;
+        {
+            const df_input in = io::read_input(file, "atomic");
+            alps::hdf5::archive ar(file, "r");
+            const gk_type glat = io::read_gk(ar, "/df/glat", in.fgrid, kmesh(2, 4));
+            for (int w = 0; w < in.fgrid.size; ++w)
+                for (int k = 0; k < glat.rows(); ++k) points += in.fgrid.value(w).imag() > 0 && glat(k, w).imag() > 0;
+        }
+        EXPECT_EQ(points == 0, causal);
+        std::ifstream f(log);
+        const std::string text(std::istreambuf_iterator<char>(f), {});
+        EXPECT_EQ(text.find("Im G(k, iw) > 0 at " + std::to_string(points) + " of") != std::string::npos, !causal) << text;
+        EXPECT_EQ(text.find("not causal") != std::string::npos, !causal) << text;
+    }
 }
 
 // Not converged is reported, but is not an error.
@@ -294,7 +356,8 @@ TEST(cli, mistakes_in_the_input)
     const std::string common = opendf_exe + " --lattice=square --kpts=4 --input=" + file;
     expect_refused(common, file, "No group /dmft in " + file + ". The file has input for inp_section=atomic\n");
     const std::string atomic = common + " --inp_section=atomic";
-    expect_refused(atomic + " --df_sc_mix=0", file, "df_sc_mix must be positive\n");
+    for (std::string mix : {"0", "1.5"})
+        expect_refused(atomic + " --df_sc_mix=" + mix, file, "df_sc_mix must be larger than 0 and at most 1\n");
     expect_refused(atomic + " --df_sc_iter=-1", file, "df_sc_iter must be at least 0\n");
     expect_refused(atomic + " --t=nan", file, "t must be a finite number\n");
     expect_refused(atomic + " --df_sc_cutoff=nan", file, "df_sc_cutoff must be a finite number\n");

@@ -13,9 +13,12 @@
 
 #include <opendf/atomic_limit.hpp>
 
+#include <Eigen/LU>
+
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <complex>
 
 using namespace opendf;
 
@@ -184,6 +187,95 @@ TEST(divergence, cut_off_series_is_flagged)
     EXPECT_TRUE(df2.status().ladder_valid());
 }
 
+// The bare ladder diverges, but there is a solution with a convergent one. A start from a smaller
+// dual Green's function finds it from below the instability. The start from the bare one must lead
+// to it as well, and not to the other solution, whose ladder diverges.
+TEST(divergence, iterations_return_below_the_instability)
+{
+    const lattice lat = lattice::from_name("square", 1.0);
+    const df_input in = atomic_limit_input(4.0, 1.7, 8, 1);
+    df_parameters p = opendf_test::quiet();
+    p.df_sc_mix = 0.2;
+    p.df_sc_cutoff = 1e-10;
+
+    ladder_df below(in, lat, 4);
+    EXPECT_GE(below.check_ladder(0, 0).max_eigenvalue, 1.0);
+    below.set_gd(0.5 * below.gd0());
+    EXPECT_LT(below.check_ladder(0, 0).max_eigenvalue, 1.0);
+    below.run(p);
+    ASSERT_TRUE(below.status().converged);
+    ASSERT_TRUE(below.status().ladder_valid());
+
+    for (double mix : {0.2, 1.0}) {
+        p.df_sc_mix = mix;
+        ladder_df bare(in, lat, 4);
+        bare.run(p);
+        EXPECT_TRUE(bare.status().converged) << "mixing " << mix;
+        EXPECT_TRUE(bare.status().ladder_valid()) << "mixing " << mix;
+        const double change = (below.gd() - below.gd0()).abs().maxCoeff();
+        EXPECT_LT((bare.gd() - below.gd()).abs().maxCoeff(), 1e-6 * change) << "mixing " << mix;
+    }
+}
+
+// Iteration 9 does not use a cut-off series any more, but its G still contains a part of those before.
+// Such an unfinished result is refused, also after a continued run, unless that converges.
+TEST(divergence, unfinished_after_a_cut_off_series)
+{
+    const lattice lat = lattice::from_name("square", 1.0);
+    const df_input in = atomic_limit_input(3.0, 2.0, 8, 2);
+    df_parameters p = opendf_test::quiet();
+    p.df_sc_mix = 0.05;
+    p.df_sc_iter = 10;
+    ladder_df df(in, lat, 4);
+    df.run(p);
+    ASSERT_FALSE(df.status().converged);
+    EXPECT_EQ(df.status().divergent_points, 0);
+    EXPECT_GT(df.status().bs_unsummed, 0);
+    EXPECT_FALSE(df.status().ladder_valid());
+
+    // From its G alone nothing is known of the cut-off series, and the next iterations use none.
+    p.df_sc_iter = 1;
+    ladder_df next(in, lat, 4);
+    next.set_gd(df.gd());
+    next.run(p);
+    EXPECT_TRUE(next.status().ladder_valid());
+    next.set_gd(df.gd(), df.status().bs_unsummed);
+    next.run(p);
+    EXPECT_FALSE(next.status().ladder_valid());
+    p.df_sc_iter = 2000;
+    next.run(p);
+    EXPECT_TRUE(next.status().converged);
+    EXPECT_TRUE(next.status().ladder_valid());
+}
+
+// Close to the instability the series converges slowly: a cut-off one would give wrong susceptibilities.
+// Reference: b^T (1 - V chi)^-1 V b, see saved_results_test.cpp.
+TEST(divergence, susceptibility_close_to_the_instability)
+{
+    const lattice lat = lattice::from_name("square", 1.0);
+    const df_input in = atomic_limit_input(4.0, 1.46, 8, 1);
+    const ladder_df df(in, lat, 4);
+    const double largest = df.leading_eigenvalues(channel::magnetic, 0).real().maxCoeff();
+    EXPECT_GT(largest, 0.95);
+    ASSERT_LT(largest, 1.0);
+
+    const kmesh& mesh = df.mesh();
+    gk_type gdl = df.gd0();
+    for (int k = 0; k < mesh.size(); ++k) {
+        const double e = lat.dispersion({mesh.value(mesh.indices(k)[0]), mesh.value(mesh.indices(k)[1])});
+        for (int w = 0; w < gdl.cols(); ++w) gdl(k, w) /= in.gw[w] * (e - in.delta[w]);
+    }
+    const gk_type chi = df.bubbles(df.gd0(), 0), b = df.bubbles(gdl, 0);
+    const matrix_type& V = in.magnetic_vertex[0];
+    const Eigen::ArrayXcd susc = df.susceptibility(channel::magnetic, 0);
+    for (int q = 0; q < mesh.size(); ++q) {
+        const Eigen::VectorXcd bq = b.row(q).transpose().matrix();
+        const matrix_type kernel = matrix_type::Identity(V.rows(), V.cols()) - V * chi.row(q).matrix().asDiagonal();
+        const std::complex<double> expected = 0.5 * (bq.transpose() * kernel.fullPivLu().solve(V * bq))(0, 0);
+        EXPECT_LT(std::abs(susc[q] - expected), 1e-9 * std::abs(expected)) << "q = " << q;
+    }
+}
+
 // A run that stops at the iteration limit reports that it did not converge.
 TEST(convergence, reported)
 {
@@ -202,6 +294,123 @@ TEST(convergence, reported)
     EXPECT_TRUE(many.status().converged);
     EXPECT_LE(many.status().diff, p.df_sc_cutoff);
     EXPECT_LT(many.status().iterations, 100);
+}
+
+// With mixing 1 the iterations cycle around the solution. The automatic reduction of the mixing
+// must find it, and it must be that of a small fixed mixing.
+TEST(convergence, mixing_reduced_when_cycling)
+{
+    const lattice lat = lattice::from_name("square", 1.0);
+    const df_input in = atomic_limit_input(4.0, 1.5, 8, 1);
+    df_parameters p = opendf_test::quiet();
+    p.df_sc_iter = 300;
+    p.df_sc_cutoff = 1e-10;
+
+    p.update_df_mixing = false;
+    ladder_df cycling(in, lat, 4);
+    cycling.run(p);
+    EXPECT_FALSE(cycling.status().converged);
+
+    p.df_sc_mix = 0.2;
+    ladder_df small(in, lat, 4);
+    small.run(p);
+    ASSERT_TRUE(small.status().converged);
+    EXPECT_TRUE(small.status().ladder_valid());
+
+    p.df_sc_mix = 1.0;
+    p.update_df_mixing = true;
+    ladder_df automatic(in, lat, 4);
+    automatic.run(p);
+    EXPECT_TRUE(automatic.status().converged);
+    EXPECT_TRUE(automatic.status().ladder_valid());
+    EXPECT_LT(automatic.status().mixing, 1.0);
+    const double change = (small.gd() - small.gd0()).abs().maxCoeff();
+    EXPECT_LT((automatic.gd() - small.gd()).abs().maxCoeff(), 1e-6 * change);
+}
+
+// The same from a start below 1: with 0.5 this input cycles as well.
+TEST(convergence, mixing_reduced_from_one_half)
+{
+    const lattice lat = lattice::from_name("square", 1.0);
+    const df_input in = atomic_limit_input(1.5, 1.5, 8, 1);
+    df_parameters p = opendf_test::quiet();
+    p.df_sc_iter = 300;
+    p.df_sc_cutoff = 1e-10;
+    p.df_sc_mix = 0.5;
+    ladder_df automatic(in, lat, 4);
+    automatic.run(p);
+    EXPECT_TRUE(automatic.status().converged);
+    EXPECT_TRUE(automatic.status().ladder_valid());
+    EXPECT_LT(automatic.status().mixing, 0.5);
+
+    p.update_df_mixing = false;
+    ladder_df cycling(in, lat, 4);
+    cycling.run(p);
+    EXPECT_FALSE(cycling.status().converged);
+
+    p.df_sc_mix = 0.2;
+    ladder_df small(in, lat, 4);
+    small.run(p);
+    ASSERT_TRUE(small.status().converged);
+    const double change = (small.gd() - small.gd0()).abs().maxCoeff();
+    EXPECT_LT((automatic.gd() - small.gd()).abs().maxCoeff(), 1e-6 * change);
+}
+
+// After a restart the residuals are first larger than the smallest of the abandoned iterations.
+// That is not cycling: the mixing stays above its floor of 0.05, which needs 950 iterations.
+TEST(convergence, mixing_not_reduced_further_than_needed)
+{
+    df_parameters p = opendf_test::quiet();
+    p.df_sc_mix = 0.5;
+    p.df_sc_iter = 700;
+    p.df_sc_cutoff = 1e-8;
+    ladder_df df(atomic_limit_input(2.0, 2.0, 8, 1), lattice::from_name("square", 1.0), 4);
+    df.run(p);
+    EXPECT_TRUE(df.status().converged);
+    EXPECT_TRUE(df.status().ladder_valid());
+    EXPECT_LT(df.status().mixing, 0.5);
+    EXPECT_GT(df.status().mixing, 0.05);
+}
+
+// With this cutoff the iteration that converges is also the 13th without a clearly smaller
+// residual. Restarting then would return the bare dual Green's function as the solution.
+TEST(convergence, no_restart_after_convergence)
+{
+    df_parameters p = opendf_test::quiet();
+    p.df_sc_cutoff = 0.0664881;
+    ladder_df df(atomic_limit_input(2.5, 3.3, 8, 1), lattice::from_name("square", 1.0), 4);
+    df.run(p);
+    ASSERT_TRUE(df.status().converged);
+    EXPECT_GT((df.gd() - df.gd0()).abs().maxCoeff(), p.df_sc_cutoff);
+}
+
+// Iteration 14 is the last one allowed, and also the 13th without a clearly smaller residual. Restarting
+// then would return the bare dual Green's function.
+TEST(convergence, no_restart_in_the_last_iteration)
+{
+    df_parameters p = opendf_test::quiet();
+    p.df_sc_iter = 15;
+    const df_input in = atomic_limit_input(6.0, 1.7, 8, 2);
+    ladder_df df(in, lattice::from_name("square", 1.0), 4);
+    df.run(p);
+    ASSERT_FALSE(df.status().converged);
+    EXPECT_GT((df.gd() - df.gd0()).abs().maxCoeff(), 1e-3 * df.gd0().abs().maxCoeff());
+    // With one iteration more it does restart.
+    p.df_sc_iter = 16;
+    ladder_df more(in, lattice::from_name("square", 1.0), 4);
+    more.run(p);
+    EXPECT_LT(more.status().mixing, p.df_sc_mix);
+}
+
+// A mixing below the smallest automatic one, 0.05, must not be raised to it.
+TEST(convergence, small_mixing_is_kept)
+{
+    df_parameters p = opendf_test::quiet();
+    p.df_sc_mix = 0.02;
+    p.df_sc_iter = 60; // the residual grows at first, which counts as cycling
+    ladder_df df(atomic_limit_input(3.0, 3.0, 8, 1), lattice::from_name("square", 1.0), 4);
+    df.run(p);
+    EXPECT_EQ(df.status().mixing, 0.02);
 }
 
 // The vertex must contain every bosonic frequency that is used.

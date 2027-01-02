@@ -57,7 +57,7 @@ Times are for 7 processes on an 8-core Ryzen 7 5800X. All `ctaux` runs use seed 
 
 1. `dqmc_runs.sh`: all determinant quantum Monte Carlo chains, about 1.5 hours with 4 at a time. Then `dqmc_result.py`: spin χ(π,π) = 1.846(3).
 2. `df_total.py`, `finite_size.py`: DF and DMFT extrapolated in the number of frequencies, 15 minutes. Needs part 2.
-3. `exact_figure.py`: figure 7.
+3. `exact_figure.py`: figure 7. `pr_figure.py`: figure 7b, the same data with clearer labels: "DMFT" in figure 7 is `opendf` without dual-fermion iterations.
 
 ## 4. One `ctaux` run or two, U/t = 6 (#5)
 
